@@ -14,12 +14,22 @@ function normalizeApiBase(rawUrl: string): string {
 
 function getApiBaseUrl(): string {
   const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (
-    typeof window !== 'undefined' &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1'
-  ) {
-    if (envUrl && !envUrl.includes('localhost') && envUrl.startsWith('http')) {
+  if (typeof window !== 'undefined') {
+    const isLocal =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    if (isLocal) {
+      // When accessing via localhost/127.0.0.1, always connect to the local backend on port 8000
+      // unless VITE_API_BASE_URL explicitly targets a local host
+      if (envUrl && (envUrl.includes('localhost') || envUrl.includes('127.0.0.1'))) {
+        return normalizeApiBase(envUrl);
+      }
+      return `http://${window.location.hostname}:8000/api/v1`;
+    }
+
+    // Remote / Production host (e.g. Railway)
+    if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1') && envUrl.startsWith('http')) {
       return normalizeApiBase(envUrl);
     }
     return 'https://drishtimail-forensics-production.up.railway.app/api/v1';
