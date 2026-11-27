@@ -1,0 +1,33 @@
+# Local node_modules (Vercel builds its own)
+node_modules
+frontend/node_modules
+frontend/dist
+
+# Git
+.git
+.github
+
+# Large design documents & binaries
+design
+docs
+input
+*.pdf
+*.pptx
+*.docx
+
+# Python cache & tests
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.venv
+venv
+.pytest_cache
+.coverage
+htmlcov
+.mypy_cache
+backend/tests
+
+# Docker
+docker-compose.yml
+Dockerfile

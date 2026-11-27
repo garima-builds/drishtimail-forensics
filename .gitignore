@@ -6,3 +6,5 @@ node_modules/
 dist/
 build/
 session_state.md
+.vercel
+.env*

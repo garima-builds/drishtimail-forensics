@@ -215,6 +215,9 @@ app.add_middleware(
 
 
 @app.get("/health")
+@app.get("/api/health")
+@app.get(f"{settings.api_prefix}/health")
+@app.get("/api")
 def health():
     return {"status": "ok", "service": "drishtimail-api", "version": "2.0.0"}
 
@@ -416,7 +419,11 @@ def list_messages(db: Session = Depends(get_db)):
 
 @app.get(f"{settings.api_prefix}/messages/{{message_id}}", response_model=MessageOut)
 def get_message(message_id: str, db: Session = Depends(get_db)):
-    msg = db.get(Message, message_id)
+    try:
+        val_uuid = UUID(message_id) if not isinstance(message_id, UUID) else message_id
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="Invalid message ID format")
+    msg = db.get(Message, val_uuid)
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
     return msg

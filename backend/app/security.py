@@ -21,13 +21,19 @@ def create_access_token(user: User) -> str:
     return jwt.encode({"sub": str(user.id), "role": user.role, "exp": expires}, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
+from uuid import UUID
+
 def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)], db: Session = Depends(get_db)) -> User:
     if not credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     try:
         payload = jwt.decode(credentials.credentials, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        user = db.scalar(select(User).where(User.id == payload.get("sub")))
-    except (jwt.InvalidTokenError, ValueError):
+        sub = payload.get("sub")
+        if not sub:
+            raise ValueError("Missing sub claim")
+        user_uuid = UUID(str(sub)) if not isinstance(sub, UUID) else sub
+        user = db.scalar(select(User).where(User.id == user_uuid))
+    except Exception:
         user = None
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")

@@ -15,20 +15,27 @@ def object_store() -> Minio:
     return Minio(settings.minio_endpoint, access_key=settings.minio_access_key, secret_key=settings.minio_secret_key, secure=False)
 
 
+import os
+
 def persist_original(db: Session, *, filename: str, content_type: str, data: bytes) -> EvidenceObject:
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(EvidenceObject).where(EvidenceObject.sha256 == digest))
     if existing:
         return existing
     storage_key = f"originals/{digest[:2]}/{digest}.eml"
-    try:
-        client = object_store()
-        if not client.bucket_exists(settings.minio_bucket):
-            client.make_bucket(settings.minio_bucket)
-        client.put_object(settings.minio_bucket, storage_key, io.BytesIO(data), len(data), content_type=content_type or "message/rfc822")
-    except Exception:
-        # Fallback gracefully if MinIO service is not provisioned in cloud environment
-        pass
+    
+    # In serverless cloud (Vercel), only attempt MinIO if an external endpoint is configured
+    is_serverless = os.environ.get("VERCEL") == "1" or "vercel" in os.environ.get("VERCEL_URL", "")
+    minio_is_local = "localhost" in settings.minio_endpoint or "127.0.0.1" in settings.minio_endpoint
+    
+    if not (is_serverless and minio_is_local):
+        try:
+            client = object_store()
+            if not client.bucket_exists(settings.minio_bucket):
+                client.make_bucket(settings.minio_bucket)
+            client.put_object(settings.minio_bucket, storage_key, io.BytesIO(data), len(data), content_type=content_type or "message/rfc822")
+        except Exception:
+            pass
     record = EvidenceObject(sha256=digest, storage_key=storage_key, filename=filename or "message.eml", content_type=content_type or "message/rfc822", byte_size=len(data))
     db.add(record)
     db.flush()
@@ -52,7 +59,29 @@ def append_ledger(db: Session, *, event_type: str, subject_id: UUID, evidence_re
     payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     previous_hash = previous.entry_hash if previous else None
     chain_data = f"{previous_hash or ''}:{event_type}:{subject_id}:{evidence_reference_id}:{payload_hash}"
-    entry = LedgerEntry(event_type=event_type, subject_id=subject_id, evidence_reference_id=evidence_reference_id, payload_hash=payload_hash, previous_hash=previous_hash, entry_hash=hashlib.sha256(chain_data.encode()).hexdigest())
+    entry_hash = hashlib.sha256(chain_data.encode()).hexdigest()
+    
+    is_postgres = (db.bind is not None and db.bind.dialect is not None and db.bind.dialect.name == "postgresql")
+    if is_postgres:
+        entry = LedgerEntry(
+            event_type=event_type,
+            subject_id=subject_id,
+            evidence_reference_id=evidence_reference_id,
+            payload_hash=payload_hash,
+            previous_hash=previous_hash,
+            entry_hash=entry_hash,
+        )
+    else:
+        next_seq = (previous.sequence + 1) if (previous and previous.sequence) else 1
+        entry = LedgerEntry(
+            sequence=next_seq,
+            event_type=event_type,
+            subject_id=subject_id,
+            evidence_reference_id=evidence_reference_id,
+            payload_hash=payload_hash,
+            previous_hash=previous_hash,
+            entry_hash=entry_hash,
+        )
     db.add(entry)
     db.flush()
     return entry

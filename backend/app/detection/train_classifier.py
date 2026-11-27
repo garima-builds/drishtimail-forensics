@@ -8,11 +8,6 @@ import csv
 import json
 import os
 import joblib
-from sklearn.model_selection import train_test_split
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.svm import LinearSVC
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.pipeline import Pipeline
 
 CLASSES = ["phishing", "bec_fraud", "malware_carrier", "impersonation", "spam", "benign"]
 
@@ -73,6 +68,12 @@ def compute_metrics(y_true: list[str], y_pred: list[str], classes: list[str]) ->
 
 
 def train_and_save():
+    from sklearn.model_selection import train_test_split
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.svm import LinearSVC
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.pipeline import Pipeline
+
     texts, labels = load_corpus()
     print(f"Loaded {len(texts)} samples across {len(set(labels))} classes.")
 

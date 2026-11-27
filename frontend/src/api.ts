@@ -28,6 +28,11 @@ function getApiBaseUrl(): string {
       return `http://${window.location.hostname}:8000/api/v1`;
     }
 
+    // When hosted on Vercel, the backend API is co-located on the same domain at /api/v1
+    if (window.location.hostname.includes('vercel.app')) {
+      return `${window.location.origin}/api/v1`;
+    }
+
     // Remote / Production host (e.g. Railway)
     if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1') && envUrl.startsWith('http')) {
       return normalizeApiBase(envUrl);
