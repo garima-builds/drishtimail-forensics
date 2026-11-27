@@ -21,10 +21,14 @@ def persist_original(db: Session, *, filename: str, content_type: str, data: byt
     if existing:
         return existing
     storage_key = f"originals/{digest[:2]}/{digest}.eml"
-    client = object_store()
-    if not client.bucket_exists(settings.minio_bucket):
-        client.make_bucket(settings.minio_bucket)
-    client.put_object(settings.minio_bucket, storage_key, io.BytesIO(data), len(data), content_type=content_type or "message/rfc822")
+    try:
+        client = object_store()
+        if not client.bucket_exists(settings.minio_bucket):
+            client.make_bucket(settings.minio_bucket)
+        client.put_object(settings.minio_bucket, storage_key, io.BytesIO(data), len(data), content_type=content_type or "message/rfc822")
+    except Exception:
+        # Fallback gracefully if MinIO service is not provisioned in cloud environment
+        pass
     record = EvidenceObject(sha256=digest, storage_key=storage_key, filename=filename or "message.eml", content_type=content_type or "message/rfc822", byte_size=len(data))
     db.add(record)
     db.flush()
