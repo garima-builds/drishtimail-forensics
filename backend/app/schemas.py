@@ -9,6 +9,12 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    role: str = "analyst"
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

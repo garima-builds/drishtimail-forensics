@@ -17,18 +17,27 @@ def object_store() -> Minio:
 
 import os
 
-def persist_original(db: Session, *, filename: str, content_type: str, data: bytes) -> EvidenceObject:
+def persist_original(db: Session, *, filename: str, content_type: str, data: bytes, custom_id: UUID | None = None) -> EvidenceObject:
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(EvidenceObject).where(EvidenceObject.sha256 == digest))
     if existing:
         return existing
     storage_key = f"originals/{digest[:2]}/{digest}.eml"
     
-    # In serverless cloud (Vercel), only attempt MinIO if an external endpoint is configured
+    # In serverless cloud (Vercel) or when local MinIO is down, skip to prevent retry stalls
     is_serverless = os.environ.get("VERCEL") == "1" or "vercel" in os.environ.get("VERCEL_URL", "")
     minio_is_local = "localhost" in settings.minio_endpoint or "127.0.0.1" in settings.minio_endpoint
     
-    if not (is_serverless and minio_is_local):
+    can_connect = not is_serverless
+    if minio_is_local:
+        import socket
+        try:
+            s = socket.create_connection(("127.0.0.1", 9000), timeout=0.2)
+            s.close()
+        except Exception:
+            can_connect = False
+    
+    if can_connect:
         try:
             client = object_store()
             if not client.bucket_exists(settings.minio_bucket):
@@ -36,19 +45,25 @@ def persist_original(db: Session, *, filename: str, content_type: str, data: byt
             client.put_object(settings.minio_bucket, storage_key, io.BytesIO(data), len(data), content_type=content_type or "message/rfc822")
         except Exception:
             pass
-    record = EvidenceObject(sha256=digest, storage_key=storage_key, filename=filename or "message.eml", content_type=content_type or "message/rfc822", byte_size=len(data))
+    record_kwargs = dict(sha256=digest, storage_key=storage_key, filename=filename or "message.eml", content_type=content_type or "message/rfc822", byte_size=len(data))
+    if custom_id:
+        record_kwargs["id"] = custom_id
+    record = EvidenceObject(**record_kwargs)
     db.add(record)
     db.flush()
     return record
 
 
-def add_reference(db: Session, *, evidence_object_id: UUID, byte_start: int, byte_end: int, description: str, header_name: str | None = None, mime_part_index: int | None = None) -> EvidenceReference:
+def add_reference(db: Session, *, evidence_object_id: UUID, byte_start: int, byte_end: int, description: str, header_name: str | None = None, mime_part_index: int | None = None, custom_id: UUID | None = None) -> EvidenceReference:
     original = db.get(EvidenceObject, evidence_object_id)
     if not original:
         raise ValueError("Evidence object does not exist")
     safe_start = max(0, min(byte_start, original.byte_size))
     safe_end = max(safe_start, min(byte_end, original.byte_size))
-    reference = EvidenceReference(evidence_object_id=evidence_object_id, header_name=header_name, mime_part_index=mime_part_index, byte_start=safe_start, byte_end=safe_end, description=description)
+    ref_kwargs = dict(evidence_object_id=evidence_object_id, header_name=header_name, mime_part_index=mime_part_index, byte_start=safe_start, byte_end=safe_end, description=description)
+    if custom_id:
+        ref_kwargs["id"] = custom_id
+    reference = EvidenceReference(**ref_kwargs)
     db.add(reference)
     db.flush()
     return reference

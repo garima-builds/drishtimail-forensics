@@ -30,18 +30,52 @@ from .evaluation.runner import run_model_evaluation
 from .schemas import (
     AuthenticationResultOut, CaseCreate, CaseOut, CaseUpdate, ConfigUpdate,
     DashboardSummary, EvidenceReferenceOut, HeaderIngestRequest, IngestedMessageOut,
-    LedgerEntryOut, LoginRequest, MerkleRootOut, MessageCreate, MessageOut,
+    LedgerEntryOut, LoginRequest, RegisterRequest, UserOut, MerkleRootOut, MessageCreate, MessageOut,
     ModelRegistryOut, TokenResponse, UrlArtifactOut
 )
-from .security import create_access_token, password_hash, require_roles
+from .security import current_user, create_access_token, password_hash, require_roles
+
+ADMIN_ID = UUID("00000000-0000-4000-8000-000000000001")
+INVESTIGATOR_ID = UUID("00000000-0000-4000-8000-000000000002")
+ANALYST_ID = UUID("00000000-0000-4000-8000-000000000003")
+
+SAMPLE_1_ID = UUID("11111111-1111-4111-8111-111111111111")
+SAMPLE_2_ID = UUID("22222222-2222-4222-8222-222222222222")
+SAMPLE_3_ID = UUID("33333333-3333-4333-8333-333333333333")
+
+SAMPLE_ORIG_1_ID = UUID("11111111-1111-4111-8111-111111111101")
+SAMPLE_REF_1_ID = UUID("11111111-1111-4111-8111-111111111102")
+
+SAMPLE_ORIG_2_ID = UUID("22222222-2222-4222-8222-222222222201")
+SAMPLE_REF_2_ID = UUID("22222222-2222-4222-8222-222222222202")
+
+SAMPLE_ORIG_3_ID = UUID("33333333-3333-4333-8333-333333333301")
+SAMPLE_REF_3_ID = UUID("33333333-3333-4333-8333-333333333302")
 
 
 def seed_admin(db: Session) -> None:
-    if not db.scalar(select(User).where(User.email == "admin@drishtimail.local")):
-        db.add(User(email="admin@drishtimail.local", password_hash=password_hash.hash("ChangeMe!2026"), role="admin"))
-    if not db.scalar(select(User).where(User.email == "analyst@drishtimail.local")):
-        db.add(User(email="analyst@drishtimail.local", password_hash=password_hash.hash("ChangeMe!2026"), role="analyst"))
-    db.commit()
+    users_to_seed = [
+        (ADMIN_ID, "admin@drishtimail.local", "admin"),
+        (INVESTIGATOR_ID, "investigator@drishtimail.local", "investigator"),
+        (ANALYST_ID, "analyst@drishtimail.local", "analyst"),
+    ]
+    for uid, email, role in users_to_seed:
+        existing = db.scalar(select(User).where(User.email == email))
+        if not existing:
+            existing = db.get(User, uid)
+        if not existing:
+            try:
+                db.add(User(id=uid, email=email, password_hash=password_hash.hash("ChangeMe!2026"), role=role))
+                db.commit()
+            except Exception:
+                db.rollback()
+        else:
+            if existing.role != role:
+                existing.role = role
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
 
 
 def seed_config(db: Session) -> None:
@@ -59,131 +93,158 @@ def seed_config(db: Session) -> None:
 
 
 def seed_sample_investigations(db: Session) -> None:
-    if db.scalar(select(func.count()).select_from(Message)):
-        return
-
     # Sample Case 1: Quishing & Lookalike Threat
-    eml_sample_1 = (
-        b"From: IT Support <security@micros0ft-m365-auth.xyz>\r\n"
-        b"To: analyst@university.edu\r\n"
-        b"Subject: Action Required: Mandatory Microsoft 365 Security Re-authentication\r\n"
-        b"Date: Wed, 02 Sep 2026 09:15:00 +0000\r\n"
-        b"Message-ID: <auth-notice-9921@micros0ft-m365-auth.xyz>\r\n"
-        b"Received: from external-relay.xyz ([198.51.100.45]) by mx1.institution.ac.in with ESMTP id 88123; Wed, 02 Sep 2026 09:15:02 +0000\r\n"
-        b"Received-SPF: pass (external-relay.xyz: domain of security@micros0ft-m365-auth.xyz designates 198.51.100.45 as permitted sender)\r\n"
-        b"Authentication-Results: mx1.institution.ac.in; dkim=pass header.i=@micros0ft-m365-auth.xyz; dmarc=pass action=none header.from=micros0ft-m365-auth.xyz\r\n"
-        b"Content-Type: text/html; charset=UTF-8\r\n\r\n"
-        b"<html><body>"
-        b"<p>Dear Faculty Member,</p>"
-        b"<p>Your institutional account access will be terminated within 24 hours due to an expiring SSL token.</p>"
-        b"<p>Scan the QR code below using your mobile device camera to confirm your password:</p>"
-        b"<p><a href=\"https://evil-phish-server.xyz/login?id=8831\">https://login.microsoftonline.com/verify-token</a></p>"
-        b"<div style=\"display:none\">system-session-validation-noise-token-bypass-tag</div>"
-        b"</body></html>"
-    )
-
-    parsed_1 = parse_email(eml_sample_1)
-    orig_1 = persist_original(db, filename="quishing_attack.eml", content_type="message/rfc822", data=eml_sample_1)
-    ref_1 = add_reference(db, evidence_object_id=orig_1.id, byte_start=0, byte_end=len(eml_sample_1), description="Preserved Quishing Sample")
-    msg_1 = Message(sender=parsed_1.sender, subject=parsed_1.subject, verdict="Critical", score=94, confidence="High", status="New", evidence_reference=str(ref_1.id), summary="Lookalike domain, anchor text mismatch, and adversarial concealment detected.")
-    db.add(msg_1)
-    db.flush()
-
-    db.add(ParsedMessage(
-        message_id=msg_1.id,
-        evidence_object_id=orig_1.id,
-        rfc_message_id=parsed_1.rfc_message_id,
-        dedupe_key=parsed_1.dedupe_key,
-        headers=parsed_1.headers,
-        plain_text=parsed_1.plain_text,
-        html_body=parsed_1.html_body,
-        attachment_count=parsed_1.attachment_count,
-        evidence_map=parsed_1.evidence_map,
-    ))
+    if not db.get(Message, SAMPLE_1_ID):
+        eml_sample_1 = (
+            b"From: IT Support <security@micros0ft-m365-auth.xyz>\r\n"
+            b"To: analyst@university.edu\r\n"
+            b"Subject: Action Required: Mandatory Microsoft 365 Security Re-authentication\r\n"
+            b"Date: Wed, 02 Sep 2026 09:15:00 +0000\r\n"
+            b"Message-ID: <auth-notice-9921@micros0ft-m365-auth.xyz>\r\n"
+            b"Received: from external-relay.xyz ([198.51.100.45]) by mx1.institution.ac.in with ESMTP id 88123; Wed, 02 Sep 2026 09:15:02 +0000\r\n"
+            b"Received-SPF: pass (external-relay.xyz: domain of security@micros0ft-m365-auth.xyz designates 198.51.100.45 as permitted sender)\r\n"
+            b"Authentication-Results: mx1.institution.ac.in; dkim=pass header.i=@micros0ft-m365-auth.xyz; dmarc=pass action=none header.from=micros0ft-m365-auth.xyz\r\n"
+            b"Content-Type: text/html; charset=UTF-8\r\n\r\n"
+            b"<html><body>"
+            b"<p>Dear Faculty Member,</p>"
+            b"<p>Your institutional account access will be terminated within 24 hours due to an expiring SSL token.</p>"
+            b"<p>Scan the QR code below using your mobile device camera to confirm your password:</p>"
+            b"<p><a href=\"https://evil-phish-server.xyz/login?id=8831\">https://login.microsoftonline.com/verify-token</a></p>"
+            b"<div style=\"display:none\">system-session-validation-noise-token-bypass-tag</div>"
+            b"</body></html>"
+        )
+        parsed_1 = parse_email(eml_sample_1)
+        orig_1 = persist_original(db, filename="quishing_attack.eml", content_type="message/rfc822", data=eml_sample_1, custom_id=SAMPLE_ORIG_1_ID)
+        ref_1 = add_reference(db, evidence_object_id=orig_1.id, byte_start=0, byte_end=len(eml_sample_1), description="Preserved Quishing Sample", custom_id=SAMPLE_REF_1_ID)
+        msg_1 = Message(
+            id=SAMPLE_1_ID,
+            sender=parsed_1.sender,
+            subject=parsed_1.subject,
+            verdict="Critical",
+            score=94,
+            confidence="High",
+            status="New",
+            evidence_reference=str(ref_1.id),
+            summary="Lookalike domain, anchor text mismatch, and adversarial concealment detected."
+        )
+        db.add(msg_1)
+        db.flush()
+        db.add(ParsedMessage(
+            message_id=msg_1.id,
+            evidence_object_id=orig_1.id,
+            rfc_message_id=parsed_1.rfc_message_id,
+            dedupe_key=parsed_1.dedupe_key,
+            headers=parsed_1.headers,
+            plain_text=parsed_1.plain_text,
+            html_body=parsed_1.html_body,
+            attachment_count=parsed_1.attachment_count,
+            evidence_map=parsed_1.evidence_map,
+        ))
+        db.commit()
 
     # Sample Case 2: BEC / Account Compromise with Aligned DMARC
-    eml_sample_2 = (
-        b"From: Prof. R. K. Sharma <registrar@university.edu>\r\n"
-        b"Reply-To: r.k.sharma.exec@gmail.com\r\n"
-        b"To: finance@university.edu\r\n"
-        b"Subject: Urgent: Updated Bank Details for Vendor Remittance Payment\r\n"
-        b"Date: Wed, 02 Sep 2026 10:20:00 +0000\r\n"
-        b"Message-ID: <legit-msg-4411@university.edu>\r\n"
-        b"Received: from mailgw.university.edu ([203.0.113.12]) by mx1.institution.ac.in; Wed, 02 Sep 2026 10:20:01 +0000\r\n"
-        b"Authentication-Results: mx1.institution.ac.in; spf=pass; dkim=pass header.d=university.edu; dmarc=pass header.from=university.edu\r\n"
-        b"Content-Type: text/plain; charset=UTF-8\r\n\r\n"
-        b"Dear Accounts Team,\n\n"
-        b"Please note that our vendor has updated banking details for invoice #INV-2026-88. "
-        b"Process the wire transfer immediately to the following new beneficiary account before end of day.\n\n"
-        b"Beneficiary: Global Supplies Ltd\n"
-        b"IBAN: GB29NWBK60161331926819\n"
-        b"SWIFT: NWBKGB2L\n\n"
-        b"Keep this confidential as I am in an executive meeting.\n"
-    )
-
-    parsed_2 = parse_email(eml_sample_2)
-    orig_2 = persist_original(db, filename="bec_fraud.eml", content_type="message/rfc822", data=eml_sample_2)
-    ref_2 = add_reference(db, evidence_object_id=orig_2.id, byte_start=0, byte_end=len(eml_sample_2), description="Preserved BEC Fraud Sample")
-    msg_2 = Message(sender=parsed_2.sender, subject=parsed_2.subject, verdict="Critical", score=88, confidence="High", status="Investigating", evidence_reference=str(ref_2.id), summary="Cryptographic DMARC pass contradicted by wire fraud intent and Reply-To redirection.")
-    db.add(msg_2)
-    db.flush()
-
-    db.add(ParsedMessage(
-        message_id=msg_2.id,
-        evidence_object_id=orig_2.id,
-        rfc_message_id=parsed_2.rfc_message_id,
-        dedupe_key=parsed_2.dedupe_key,
-        headers=parsed_2.headers,
-        plain_text=parsed_2.plain_text,
-        html_body=parsed_2.html_body,
-        attachment_count=parsed_2.attachment_count,
-        evidence_map=parsed_2.evidence_map,
-    ))
+    if not db.get(Message, SAMPLE_2_ID):
+        eml_sample_2 = (
+            b"From: Prof. R. K. Sharma <registrar@university.edu>\r\n"
+            b"Reply-To: r.k.sharma.exec@gmail.com\r\n"
+            b"To: finance@university.edu\r\n"
+            b"Subject: Urgent: Updated Bank Details for Vendor Remittance Payment\r\n"
+            b"Date: Wed, 02 Sep 2026 10:20:00 +0000\r\n"
+            b"Message-ID: <legit-msg-4411@university.edu>\r\n"
+            b"Received: from mailgw.university.edu ([203.0.113.12]) by mx1.institution.ac.in; Wed, 02 Sep 2026 10:20:01 +0000\r\n"
+            b"Authentication-Results: mx1.institution.ac.in; spf=pass; dkim=pass header.d=university.edu; dmarc=pass header.from=university.edu\r\n"
+            b"Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+            b"Dear Accounts Team,\n\n"
+            b"Please note that our vendor has updated banking details for invoice #INV-2026-88. "
+            b"Process the wire transfer immediately to the following new beneficiary account before end of day.\n\n"
+            b"Beneficiary: Global Supplies Ltd\n"
+            b"IBAN: GB29NWBK60161331926819\n"
+            b"SWIFT: NWBKGB2L\n\n"
+            b"Keep this confidential as I am in an executive meeting.\n"
+        )
+        parsed_2 = parse_email(eml_sample_2)
+        orig_2 = persist_original(db, filename="bec_fraud.eml", content_type="message/rfc822", data=eml_sample_2, custom_id=SAMPLE_ORIG_2_ID)
+        ref_2 = add_reference(db, evidence_object_id=orig_2.id, byte_start=0, byte_end=len(eml_sample_2), description="Preserved BEC Fraud Sample", custom_id=SAMPLE_REF_2_ID)
+        msg_2 = Message(
+            id=SAMPLE_2_ID,
+            sender=parsed_2.sender,
+            subject=parsed_2.subject,
+            verdict="Critical",
+            score=88,
+            confidence="High",
+            status="Investigating",
+            evidence_reference=str(ref_2.id),
+            summary="Cryptographic DMARC pass contradicted by wire fraud intent and Reply-To redirection."
+        )
+        db.add(msg_2)
+        db.flush()
+        db.add(ParsedMessage(
+            message_id=msg_2.id,
+            evidence_object_id=orig_2.id,
+            rfc_message_id=parsed_2.rfc_message_id,
+            dedupe_key=parsed_2.dedupe_key,
+            headers=parsed_2.headers,
+            plain_text=parsed_2.plain_text,
+            html_body=parsed_2.html_body,
+            attachment_count=parsed_2.attachment_count,
+            evidence_map=parsed_2.evidence_map,
+        ))
+        db.commit()
 
     # Sample Case 3: Legitimate Authenticated Institutional Mail
-    eml_sample_3 = (
-        b"From: Academic Office <academics@university.edu>\r\n"
-        b"To: all-students@university.edu\r\n"
-        b"Subject: Fall 2026 Semester Examination Schedule and Hall Tickets\r\n"
-        b"Date: Wed, 02 Sep 2026 11:00:00 +0000\r\n"
-        b"Message-ID: <official-exam-sched-01@university.edu>\r\n"
-        b"Received: from mailgw.university.edu ([203.0.113.12]) by mx1.institution.ac.in; Wed, 02 Sep 2026 11:00:01 +0000\r\n"
-        b"Authentication-Results: mx1.institution.ac.in; spf=pass; dkim=pass header.d=university.edu; dmarc=pass header.from=university.edu\r\n"
-        b"Content-Type: text/plain; charset=UTF-8\r\n\r\n"
-        b"Dear Students,\n\n"
-        b"The examination schedule for the upcoming semester has been published on the official portal at https://university.edu/exams.\n"
-        b"Hall tickets will be available for download starting Friday.\n\n"
-        b"Best regards,\nAcademic Operations\n"
-    )
+    if not db.get(Message, SAMPLE_3_ID):
+        eml_sample_3 = (
+            b"From: Academic Office <academics@university.edu>\r\n"
+            b"To: all-students@university.edu\r\n"
+            b"Subject: Fall 2026 Semester Examination Schedule and Hall Tickets\r\n"
+            b"Date: Wed, 02 Sep 2026 11:00:00 +0000\r\n"
+            b"Message-ID: <official-exam-sched-01@university.edu>\r\n"
+            b"Received: from mailgw.university.edu ([203.0.113.12]) by mx1.institution.ac.in; Wed, 02 Sep 2026 11:00:01 +0000\r\n"
+            b"Authentication-Results: mx1.institution.ac.in; spf=pass; dkim=pass header.d=university.edu; dmarc=pass header.from=university.edu\r\n"
+            b"Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+            b"Dear Students,\n\n"
+            b"The examination schedule for the upcoming semester has been published on the official portal at https://university.edu/exams.\n"
+            b"Hall tickets will be available for download starting Friday.\n\n"
+            b"Best regards,\nAcademic Operations\n"
+        )
+        parsed_3 = parse_email(eml_sample_3)
+        orig_3 = persist_original(db, filename="benign_exam_schedule.eml", content_type="message/rfc822", data=eml_sample_3, custom_id=SAMPLE_ORIG_3_ID)
+        ref_3 = add_reference(db, evidence_object_id=orig_3.id, byte_start=0, byte_end=len(eml_sample_3), description="Preserved Benign Sample", custom_id=SAMPLE_REF_3_ID)
+        msg_3 = Message(
+            id=SAMPLE_3_ID,
+            sender=parsed_3.sender,
+            subject=parsed_3.subject,
+            verdict="Low",
+            score=8,
+            confidence="High",
+            status="Closed",
+            evidence_reference=str(ref_3.id),
+            summary="Legitimate authenticated institutional communication."
+        )
+        db.add(msg_3)
+        db.flush()
+        db.add(ParsedMessage(
+            message_id=msg_3.id,
+            evidence_object_id=orig_3.id,
+            rfc_message_id=parsed_3.rfc_message_id,
+            dedupe_key=parsed_3.dedupe_key,
+            headers=parsed_3.headers,
+            plain_text=parsed_3.plain_text,
+            html_body=parsed_3.html_body,
+            attachment_count=parsed_3.attachment_count,
+            evidence_map=parsed_3.evidence_map,
+        ))
+        db.commit()
 
-    parsed_3 = parse_email(eml_sample_3)
-    orig_3 = persist_original(db, filename="benign_exam_schedule.eml", content_type="message/rfc822", data=eml_sample_3)
-    ref_3 = add_reference(db, evidence_object_id=orig_3.id, byte_start=0, byte_end=len(eml_sample_3), description="Preserved Benign Sample")
-    msg_3 = Message(sender=parsed_3.sender, subject=parsed_3.subject, verdict="Low", score=8, confidence="High", status="Closed", evidence_reference=str(ref_3.id), summary="Legitimate authenticated institutional communication.")
-    db.add(msg_3)
-    db.flush()
-
-    db.add(ParsedMessage(
-        message_id=msg_3.id,
-        evidence_object_id=orig_3.id,
-        rfc_message_id=parsed_3.rfc_message_id,
-        dedupe_key=parsed_3.dedupe_key,
-        headers=parsed_3.headers,
-        plain_text=parsed_3.plain_text,
-        html_body=parsed_3.html_body,
-        attachment_count=parsed_3.attachment_count,
-        evidence_map=parsed_3.evidence_map,
-    ))
-
-    db.commit()
-
-    # Run initial pipeline on seeded samples to populate artifacts
-    try:
-        execute_forensic_pipeline(db, msg_1.id)
-        execute_forensic_pipeline(db, msg_2.id)
-        execute_forensic_pipeline(db, msg_3.id)
-    except Exception:
-        pass
+    # Pre-execute forensic pipeline for all 3 seeded samples if AnalysisRun does not exist
+    for sid in (SAMPLE_1_ID, SAMPLE_2_ID, SAMPLE_3_ID):
+        has_run = db.scalar(select(AnalysisRun).where(AnalysisRun.message_id == sid))
+        if not has_run:
+            try:
+                execute_forensic_pipeline(db, sid)
+            except Exception as e:
+                import logging
+                logging.getLogger("uvicorn").warning(f"Could not pre-run forensic pipeline on {sid}: {e}")
 
 
 @asynccontextmanager
@@ -229,6 +290,25 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     if not user or not password_hash.verify(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     return TokenResponse(access_token=create_access_token(user))
+
+
+@app.post(f"{settings.api_prefix}/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    clean_email = payload.email.strip().lower()
+    existing = db.scalar(select(User).where(User.email == clean_email))
+    if existing:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
+    assigned_role = payload.role if payload.role in ("admin", "investigator", "analyst") else "analyst"
+    user = User(email=clean_email, password_hash=password_hash.hash(payload.password), role=assigned_role)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return TokenResponse(access_token=create_access_token(user))
+
+
+@app.get(f"{settings.api_prefix}/auth/me", response_model=UserOut)
+def get_current_user_profile(user: User = Depends(current_user)):
+    return user
 
 
 # Ingestion Routes (M1 & M7)
@@ -607,7 +687,7 @@ def get_model_registry(db: Session = Depends(get_db)):
 
 # Ledger & Merkle Root Routes (M7 / F7)
 @app.get(f"{settings.api_prefix}/ledger/entries", response_model=list[LedgerEntryOut])
-def list_ledger(_: User = Depends(require_roles("admin", "investigator")), db: Session = Depends(get_db)):
+def list_ledger(_: User = Depends(require_roles("admin", "investigator", "analyst")), db: Session = Depends(get_db)):
     return db.scalars(select(LedgerEntry).order_by(LedgerEntry.sequence)).all()
 
 

@@ -33,11 +33,12 @@ function getApiBaseUrl(): string {
       return `${window.location.origin}/api/v1`;
     }
 
-    // Remote / Production host (e.g. Railway)
+    // In production or any deployed domain, if explicit valid remote envUrl is set, use it;
+    // otherwise default to co-located /api/v1 on the current origin
     if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1') && envUrl.startsWith('http')) {
       return normalizeApiBase(envUrl);
     }
-    return 'https://drishtimail-forensics-production.up.railway.app/api/v1';
+    return `${window.location.origin}/api/v1`;
   }
   return normalizeApiBase(envUrl || 'http://localhost:8000/api/v1');
 }
@@ -97,6 +98,21 @@ export const api = {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || 'Invalid email or password');
+    }
+    const data = await res.json();
+    localStorage.setItem('drishtimail_token', data.access_token);
+    return data.access_token;
+  },
+
+  async register(email: string, password: string, role: string = 'analyst'): Promise<string> {
+    const res = await fetch(`${API_BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, role }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Registration failed');
     }
     const data = await res.json();
     localStorage.setItem('drishtimail_token', data.access_token);

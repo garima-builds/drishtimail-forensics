@@ -18,7 +18,11 @@ bearer = HTTPBearer(auto_error=False)
 
 def create_access_token(user: User) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
-    return jwt.encode({"sub": str(user.id), "role": user.role, "exp": expires}, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(
+        {"sub": str(user.id), "email": user.email, "role": user.role, "exp": expires},
+        settings.jwt_secret,
+        algorithm=settings.jwt_algorithm
+    )
 
 
 from uuid import UUID
@@ -29,10 +33,19 @@ def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Dep
     try:
         payload = jwt.decode(credentials.credentials, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
         sub = payload.get("sub")
-        if not sub:
-            raise ValueError("Missing sub claim")
-        user_uuid = UUID(str(sub)) if not isinstance(sub, UUID) else sub
-        user = db.scalar(select(User).where(User.id == user_uuid))
+        email = payload.get("email")
+        role = payload.get("role")
+        user = None
+        if sub:
+            try:
+                user_uuid = UUID(str(sub)) if not isinstance(sub, UUID) else sub
+                user = db.scalar(select(User).where(User.id == user_uuid))
+            except Exception:
+                pass
+        if not user and email:
+            user = db.scalar(select(User).where(User.email == email.strip().lower()))
+        if not user and role:
+            user = db.scalar(select(User).where(User.role == role))
     except Exception:
         user = None
     if not user:

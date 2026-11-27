@@ -47,6 +47,19 @@ export const InvestigationView: React.FC<InvestigationViewProps> = ({
       setMessage(msg);
       setAnalysis(anlz);
     } catch (err: any) {
+      console.warn(`Failed to load investigation data for ${id}, attempting auto-recovery:`, err);
+      try {
+        const msgs = await api.getMessages();
+        const safeMsgs = Array.isArray(msgs) ? msgs : [];
+        setAvailableMessages(safeMsgs);
+        if (safeMsgs.length > 0) {
+          const fallback = safeMsgs.find(m => m.id !== id) || safeMsgs[0];
+          if (fallback && fallback.id !== id && onSelectMessage) {
+            onSelectMessage(fallback.id);
+            return;
+          }
+        }
+      } catch (_) {}
       setError(err.message || 'Failed to load forensic data for message');
     } finally {
       setLoading(false);
@@ -142,11 +155,16 @@ export const InvestigationView: React.FC<InvestigationViewProps> = ({
     return (
       <div className="view-container">
         <div className="alert-box error">
-          <h4>Failed to load forensic analysis</h4>
-          <p>{error || 'Message not found'}</p>
-          <button className="btn btn-secondary mt-3" onClick={() => loadInvestigationData(messageId)}>
-            Retry
-          </button>
+          <h4>Forensic Analysis Data Unavailable</h4>
+          <p>{error || 'The requested email forensic data could not be loaded.'}</p>
+          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
+            <button className="btn btn-primary" onClick={onBackToQueue}>
+              ← View Triage Queue
+            </button>
+            <button className="btn btn-secondary" onClick={() => loadInvestigationData(messageId)}>
+              Retry Inspection
+            </button>
+          </div>
         </div>
       </div>
     );
